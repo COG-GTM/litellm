@@ -8579,3 +8579,75 @@ def test_enforce_upperbound_no_config_is_noop():
         assert data.tpm_limit == 999999
     finally:
         litellm.upperbound_key_generate_params = original
+
+
+@pytest.mark.asyncio
+async def test_list_key_helper_reuses_included_object_permission():
+    """find_many already includes object_permission; only keys missing it are looked up again."""
+    included_permission = {
+        "object_permission_id": "op-included",
+        "mcp_servers": ["mcp-1"],
+        "mcp_access_groups": [],
+        "mcp_tool_permissions": None,
+        "vector_stores": ["vs-1"],
+        "agents": [],
+        "agent_access_groups": [],
+        "models": [],
+        "blocked_tools": [],
+        "mcp_toolsets": [],
+    }
+    fetched_permission = {**included_permission, "object_permission_id": "op-missing"}
+
+    def make_key(token, object_permission_id, object_permission):
+        key = MagicMock()
+        key.token = token
+        key.user_id = None
+        key.created_by = None
+        key.model_dump = MagicMock(
+            return_value={
+                "token": token,
+                "object_permission_id": object_permission_id,
+                "object_permission": object_permission,
+            }
+        )
+        return key
+
+    keys = [
+        make_key("token-included", "op-included", included_permission),
+        make_key("token-missing", "op-missing", None),
+        make_key("token-none", None, None),
+    ]
+
+    mock_prisma_client = AsyncMock()
+    mock_prisma_client.db.litellm_verificationtoken.find_many = AsyncMock(
+        return_value=keys
+    )
+    mock_prisma_client.db.litellm_verificationtoken.count = AsyncMock(return_value=3)
+    fetched_row = MagicMock()
+    fetched_row.model_dump = MagicMock(return_value=fetched_permission)
+    find_unique = AsyncMock(return_value=fetched_row)
+    mock_prisma_client.db.litellm_objectpermissiontable.find_unique = find_unique
+
+    result = await _list_key_helper(
+        prisma_client=mock_prisma_client,
+        page=1,
+        size=10,
+        user_id=None,
+        team_id=None,
+        organization_id=None,
+        key_alias=None,
+        key_hash=None,
+        return_full_object=True,
+    )
+
+    find_unique.assert_awaited_once_with(where={"object_permission_id": "op-missing"})
+    assert [k.token for k in result["keys"]] == [
+        "token-included",
+        "token-missing",
+        "token-none",
+    ]
+    assert result["keys"][0].object_permission.vector_stores == ["vs-1"]
+    assert (
+        result["keys"][1].object_permission.object_permission_id == "op-missing"
+    )
+    assert result["keys"][2].object_permission is None
