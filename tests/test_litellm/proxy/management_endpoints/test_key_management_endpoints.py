@@ -8640,6 +8640,10 @@ async def test_list_key_helper_reuses_included_object_permission():
         return_full_object=True,
     )
 
+    find_many_kwargs = (
+        mock_prisma_client.db.litellm_verificationtoken.find_many.call_args.kwargs
+    )
+    assert find_many_kwargs["include"] == {"object_permission": True}
     find_unique.assert_awaited_once_with(where={"object_permission_id": "op-missing"})
     assert [k.token for k in result["keys"]] == [
         "token-included",
@@ -8647,7 +8651,5 @@ async def test_list_key_helper_reuses_included_object_permission():
         "token-none",
     ]
     assert result["keys"][0].object_permission.vector_stores == ["vs-1"]
-    assert (
-        result["keys"][1].object_permission.object_permission_id == "op-missing"
-    )
+    assert result["keys"][1].object_permission.object_permission_id == "op-missing"
     assert result["keys"][2].object_permission is None
