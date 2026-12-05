@@ -4870,8 +4870,9 @@ async def _list_key_helper(
         except Exception:
             # Fallback for Pydantic v1 compatibility
             key_dict = key.dict()
-        # Attach object_permission if object_permission_id is set (only for non-deleted keys)
-        if not use_deleted_table:
+        # Attach object_permission if object_permission_id is set (only for non-deleted keys).
+        # find_many already loaded it via include={"object_permission": True}.
+        if not use_deleted_table and key_dict.get("object_permission") is None:
             key_dict = await attach_object_permission_to_dict(key_dict, prisma_client)
 
         # Include user information if expand includes "user"
