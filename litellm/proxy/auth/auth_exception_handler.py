@@ -91,14 +91,16 @@ class UserAPIKeyAuthExceptionHandler:
                 extra={"requester_ip": requester_ip},
             )
 
-            # Never pass the caller's raw, unverified credential to logging callbacks
+            # Never pass the caller's raw, unverified credential to logging callbacks.
+            # The prefix keeps it from matching a key hash, so failure logging
+            # never looks it up (or caches it) as a virtual key.
             if (
                 isinstance(api_key, str)
                 and api_key
                 and not HASHED_TOKEN_REGEX.fullmatch(api_key)
                 and UserAPIKeyAuth._safe_hash_litellm_api_key(api_key) == api_key
             ):
-                api_key = hash_token(token=api_key)
+                api_key = f"hashed-unverified-{hash_token(token=api_key)}"
             # Log this exception to OTEL, Datadog etc
             user_api_key_dict = UserAPIKeyAuth(
                 parent_otel_span=parent_otel_span,

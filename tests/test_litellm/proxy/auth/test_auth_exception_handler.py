@@ -158,8 +158,12 @@ async def test_route_passed_to_post_call_failure_hook():
 @pytest.mark.parametrize(
     "api_key, expected_api_key",
     [
-        # raw non sk- bearer token (SQL injection payload) is hashed
-        ("' OR pg_sleep(5)--", hash_token("' OR pg_sleep(5)--")),
+        # raw non sk- bearer token (SQL injection payload) is hashed and marked
+        # so it can never be looked up as a virtual key hash
+        (
+            "' OR pg_sleep(5)--",
+            "hashed-unverified-" + hash_token("' OR pg_sleep(5)--"),
+        ),
         # sk- keys are hashed exactly once by UserAPIKeyAuth
         ("sk-1234", hash_token("sk-1234")),
         # an already hashed token is passed through unchanged
@@ -189,3 +193,46 @@ async def test_raw_api_key_not_passed_to_post_call_failure_hook(
     user_api_key_dict = mock_post_call_failure_hook.call_args[1]["user_api_key_dict"]
     assert user_api_key_dict.api_key == expected_api_key
     assert user_api_key_dict.token == expected_api_key
+
+
+@pytest.mark.asyncio
+async def test_rejected_raw_key_is_not_looked_up_or_cached_by_failure_logging():
+    """
+    Hashing a rejected non sk- key must not let failure logging fetch and cache
+    it as a virtual key; a later request would then pass the cache-only check.
+    """
+    from litellm.proxy.hooks.proxy_track_cost_callback import _ProxyDBLogger
+
+    raw_key = "legacy-key-without-sk-prefix"
+    handler = UserAPIKeyAuthExceptionHandler()
+    with patch(
+        "litellm.proxy.proxy_server.proxy_logging_obj.post_call_failure_hook",
+        new_callable=AsyncMock,
+        return_value=None,
+    ) as mock_post_call_failure_hook:
+        with pytest.raises(ProxyException):
+            await handler._handle_authentication_error(
+                Exception("LiteLLM Virtual Key expected."),
+                MagicMock(),
+                {},
+                "/chat/completions",
+                None,
+                raw_key,
+            )
+    logged_key = mock_post_call_failure_hook.call_args[1]["user_api_key_dict"].api_key
+
+    mock_prisma_client = MagicMock()
+    mock_prisma_client.get_data = AsyncMock()
+    mock_cache = MagicMock()
+    mock_cache.async_get_cache = AsyncMock(return_value=None)
+    mock_cache.async_set_cache = AsyncMock()
+    with patch("litellm.proxy.proxy_server.prisma_client", mock_prisma_client), patch(
+        "litellm.proxy.proxy_server.user_api_key_cache", mock_cache
+    ):
+        await _ProxyDBLogger._enrich_failure_metadata_with_key_info(
+            metadata={"user_api_key": logged_key}
+        )
+
+    assert raw_key not in logged_key
+    mock_prisma_client.get_data.assert_not_called()
+    mock_cache.async_set_cache.assert_not_called()
