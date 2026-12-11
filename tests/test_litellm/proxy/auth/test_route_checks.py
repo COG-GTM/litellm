@@ -1432,3 +1432,68 @@ async def test_initialize_pass_through_registers_wildcard_for_auth_subpath():
             InitPassThroughEndpointHelpers.remove_endpoint_routes(
                 k.split(":")[0]
             )
+
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "/credentials/azure-prod",
+        "/credentials/openai-key",
+        "/access_group/openai-models/update",
+        "/access_group/anthropic-models/delete",
+        "/fallback/azure-gpt-4o",
+        "/model/bedrock-claude/update",
+    ],
+)
+def test_management_route_containing_provider_name_is_not_llm_api_route(route):
+    """Management routes that merely contain a pass-through provider name must not be treated as LLM API routes"""
+    assert RouteChecks.is_llm_api_route(route) is False
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "/azure",
+        "/azure/openai/deployments/x/chat/completions",
+        "/openai/v1/chat/completions",
+        "/bedrock/model/claude/invoke",
+        "/anthropic/v1/messages",
+    ],
+)
+def test_mapped_pass_through_route_is_llm_api_route(route):
+    assert RouteChecks.is_llm_api_route(route) is True
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "/credentials/azure-prod",
+        "/access_group/openai-models/update",
+        "/fallback/azure-gpt-4o",
+    ],
+)
+def test_non_admin_rejected_on_management_route_containing_provider_name(route):
+    """A non-admin key must not reach admin-only management routes whose path contains a provider name"""
+    user_obj = LiteLLM_UserTable(
+        user_id="test_user",
+        user_email="test@example.com",
+        user_role=LitellmUserRoles.INTERNAL_USER.value,
+    )
+    valid_token = UserAPIKeyAuth(
+        user_id="test_user",
+        user_role=LitellmUserRoles.INTERNAL_USER.value,
+    )
+    request = MagicMock(spec=Request)
+    request.query_params = {}
+
+    with pytest.raises(Exception) as exc_info:
+        RouteChecks.non_proxy_admin_allowed_routes_check(
+            user_obj=user_obj,
+            _user_role=LitellmUserRoles.INTERNAL_USER.value,
+            route=route,
+            request=request,
+            valid_token=valid_token,
+            request_data={},
+        )
+    assert f"Route={route}" in str(exc_info.value)
