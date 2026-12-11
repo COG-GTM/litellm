@@ -12,6 +12,8 @@ from litellm.constants import STANDARD_CUSTOMER_ID_HEADERS
 from litellm.proxy._types import *
 from litellm.types.router import CONFIGURABLE_CLIENTSIDE_AUTH_PARAMS
 
+HASHED_TOKEN_REGEX = re.compile(r"[0-9a-f]{64}")
+
 
 def _get_request_ip_address(
     request: Request, use_x_forwarded_for: Optional[bool] = False

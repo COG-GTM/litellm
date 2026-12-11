@@ -2,14 +2,23 @@
 Handles Authentication Errors
 """
 
+import secrets
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from fastapi import HTTPException, Request, status
 
 import litellm
 from litellm._logging import verbose_proxy_logger
-from litellm.proxy._types import ProxyErrorTypes, ProxyException, UserAPIKeyAuth
-from litellm.proxy.auth.auth_utils import _get_request_ip_address
+from litellm.proxy._types import (
+    ProxyErrorTypes,
+    ProxyException,
+    UserAPIKeyAuth,
+    hash_token,
+)
+from litellm.proxy.auth.auth_utils import (
+    HASHED_TOKEN_REGEX,
+    _get_request_ip_address,
+)
 from litellm.proxy.db.exception_handler import PrismaDBExceptionHandler
 from litellm.types.services import ServiceTypes
 
@@ -48,6 +57,7 @@ class UserAPIKeyAuthExceptionHandler:
         from litellm.proxy.proxy_server import (
             general_settings,
             litellm_proxy_admin_name,
+            master_key,
             proxy_logging_obj,
         )
 
@@ -83,6 +93,22 @@ class UserAPIKeyAuthExceptionHandler:
                 extra={"requester_ip": requester_ip},
             )
 
+            # Never pass the caller's raw, unverified credential to logging callbacks.
+            # The prefix keeps it from matching a key hash, so failure logging
+            # never looks it up (or caches it) as a virtual key.
+            if (
+                isinstance(api_key, str)
+                and api_key
+                and not HASHED_TOKEN_REGEX.fullmatch(api_key)
+                and UserAPIKeyAuth._safe_hash_litellm_api_key(api_key) == api_key
+            ):
+                if isinstance(master_key, str) and secrets.compare_digest(
+                    api_key.encode(), master_key.encode()
+                ):
+                    # keep spend logging's master key alias working
+                    api_key = hash_token(token=api_key)
+                else:
+                    api_key = f"hashed-unverified-{hash_token(token=api_key)}"
             # Log this exception to OTEL, Datadog etc
             user_api_key_dict = UserAPIKeyAuth(
                 parent_otel_span=parent_otel_span,

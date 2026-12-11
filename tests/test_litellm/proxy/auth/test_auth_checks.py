@@ -25,9 +25,11 @@ from litellm.proxy._types import (
     ProxyException,
     SSOUserDefinedValues,
     UserAPIKeyAuth,
+    hash_token,
 )
 from litellm.proxy.auth.auth_checks import (
     ExperimentalUIJWTToken,
+    _fetch_key_object_from_db_with_reconnect,
     _can_object_call_vector_stores,
     _check_team_member_budget,
     _get_fuzzy_user_object,
@@ -43,6 +45,8 @@ from litellm.proxy.auth.auth_checks import (
 )
 from litellm.proxy.common_utils.encrypt_decrypt_utils import decrypt_value_helper
 from litellm.utils import get_utc_datetime
+
+HASHED_TOKEN_1 = hash_token("sk-test-key-1")
 
 
 @pytest.fixture(autouse=True)
@@ -207,7 +211,7 @@ async def test_get_key_object_should_reconnect_once_on_db_connection_error():
     mock_prisma_client.get_data = AsyncMock(
         side_effect=[
             httpx.ConnectError("db connection reset"),
-            UserAPIKeyAuth(token="hashed-token-1"),
+            UserAPIKeyAuth(token=HASHED_TOKEN_1),
         ]
     )
     mock_prisma_client.attempt_db_reconnect = AsyncMock(return_value=True)
@@ -217,12 +221,12 @@ async def test_get_key_object_should_reconnect_once_on_db_connection_error():
     mock_cache.async_set_cache = AsyncMock()
 
     key_obj = await get_key_object(
-        hashed_token="hashed-token-1",
+        hashed_token=HASHED_TOKEN_1,
         prisma_client=mock_prisma_client,
         user_api_key_cache=mock_cache,
     )
 
-    assert key_obj.token == "hashed-token-1"
+    assert key_obj.token == HASHED_TOKEN_1
     assert mock_prisma_client.get_data.await_count == 2
     mock_prisma_client.attempt_db_reconnect.assert_awaited_once_with(
         reason="auth_get_key_object_lookup_failure",
@@ -245,7 +249,7 @@ async def test_get_key_object_should_raise_if_reconnect_fails_on_db_connection_e
 
     with pytest.raises(Exception, match="db not reachable after outage"):
         await get_key_object(
-            hashed_token="hashed-token-2",
+            hashed_token=hash_token("sk-test-key-2"),
             prisma_client=mock_prisma_client,
             user_api_key_cache=mock_cache,
         )
@@ -256,6 +260,53 @@ async def test_get_key_object_should_raise_if_reconnect_fails_on_db_connection_e
         lock_timeout_seconds=0.1,
     )
     assert mock_prisma_client.get_data.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "hashed_token",
+    [
+        "' OR pg_sleep(5)--",
+        "x' UNION SELECT * FROM \"LiteLLM_UserTable\"--",
+        "not-a-hash",
+        HASHED_TOKEN_1.upper(),
+        HASHED_TOKEN_1 + "'",
+    ],
+)
+async def test_fetch_key_object_from_db_rejects_non_hash_token(hashed_token):
+    """
+    Raw caller input (e.g. a non sk- bearer token on the auth-failure logging path)
+    must never reach the combined_view DB lookup.
+    """
+    mock_prisma_client = MagicMock()
+    mock_prisma_client.get_data = AsyncMock()
+
+    with pytest.raises(ValueError, match="Invalid key hash"):
+        await _fetch_key_object_from_db_with_reconnect(
+            hashed_token=hashed_token,
+            prisma_client=mock_prisma_client,
+            parent_otel_span=None,
+            proxy_logging_obj=None,
+        )
+
+    mock_prisma_client.get_data.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_key_object_does_not_query_db_for_injection_payload():
+    mock_prisma_client = MagicMock()
+    mock_prisma_client.get_data = AsyncMock()
+    mock_cache = MagicMock()
+    mock_cache.async_get_cache = AsyncMock(return_value=None)
+
+    with pytest.raises(ValueError):
+        await get_key_object(
+            hashed_token="' OR pg_sleep(5)--",
+            prisma_client=mock_prisma_client,
+            user_api_key_cache=mock_cache,
+        )
+
+    mock_prisma_client.get_data.assert_not_called()
 
 
 def test_get_cli_jwt_auth_token_default_expiration(valid_sso_user_defined_values):
