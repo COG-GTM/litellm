@@ -25,7 +25,7 @@ sys.path.insert(
 )  # Adds the parent directory to the system path
 
 from litellm._logging import verbose_proxy_logger
-from litellm.proxy._types import ProxyErrorTypes, ProxyException
+from litellm.proxy._types import ProxyErrorTypes, ProxyException, hash_token
 from litellm.proxy.auth.auth_exception_handler import UserAPIKeyAuthExceptionHandler
 
 
@@ -152,3 +152,40 @@ async def test_route_passed_to_post_call_failure_hook():
             mock_post_call_failure_hook.assert_called_once()
             call_args = mock_post_call_failure_hook.call_args[1]
             assert call_args["user_api_key_dict"].request_route == test_route
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "api_key, expected_api_key",
+    [
+        # raw non sk- bearer token (SQL injection payload) is hashed
+        ("' OR pg_sleep(5)--", hash_token("' OR pg_sleep(5)--")),
+        # sk- keys are hashed exactly once by UserAPIKeyAuth
+        ("sk-1234", hash_token("sk-1234")),
+        # an already hashed token is passed through unchanged
+        (hash_token("sk-1234"), hash_token("sk-1234")),
+    ],
+)
+async def test_raw_api_key_not_passed_to_post_call_failure_hook(
+    api_key, expected_api_key
+):
+    handler = UserAPIKeyAuthExceptionHandler()
+
+    with patch(
+        "litellm.proxy.proxy_server.proxy_logging_obj.post_call_failure_hook",
+        new_callable=AsyncMock,
+        return_value=None,
+    ) as mock_post_call_failure_hook:
+        with pytest.raises(ProxyException):
+            await handler._handle_authentication_error(
+                Exception("LiteLLM Virtual Key expected."),
+                MagicMock(),
+                {},
+                "/chat/completions",
+                None,
+                api_key,
+            )
+
+    user_api_key_dict = mock_post_call_failure_hook.call_args[1]["user_api_key_dict"]
+    assert user_api_key_dict.api_key == expected_api_key
+    assert user_api_key_dict.token == expected_api_key

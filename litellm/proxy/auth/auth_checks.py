@@ -70,7 +70,7 @@ from litellm.router import Router
 from litellm.utils import get_utc_datetime
 
 from .auth_checks_organization import organization_role_based_access_check
-from .auth_utils import get_model_from_request
+from .auth_utils import HASHED_TOKEN_REGEX, get_model_from_request
 
 if TYPE_CHECKING:
     from opentelemetry.trace import Span as _Span
@@ -2088,6 +2088,10 @@ async def _fetch_key_object_from_db_with_reconnect(
     """
     Fetch key object from DB and retry once if a DB connection error can be healed.
     """
+    if not isinstance(hashed_token, str) or not HASHED_TOKEN_REGEX.fullmatch(
+        hashed_token
+    ):
+        raise ValueError("Invalid key hash. Expected a SHA-256 hex digest.")
     try:
         return await prisma_client.get_data(
             token=hashed_token,

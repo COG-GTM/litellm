@@ -8,8 +8,16 @@ from fastapi import HTTPException, Request, status
 
 import litellm
 from litellm._logging import verbose_proxy_logger
-from litellm.proxy._types import ProxyErrorTypes, ProxyException, UserAPIKeyAuth
-from litellm.proxy.auth.auth_utils import _get_request_ip_address
+from litellm.proxy._types import (
+    ProxyErrorTypes,
+    ProxyException,
+    UserAPIKeyAuth,
+    hash_token,
+)
+from litellm.proxy.auth.auth_utils import (
+    HASHED_TOKEN_REGEX,
+    _get_request_ip_address,
+)
 from litellm.proxy.db.exception_handler import PrismaDBExceptionHandler
 from litellm.types.services import ServiceTypes
 
@@ -83,6 +91,14 @@ class UserAPIKeyAuthExceptionHandler:
                 extra={"requester_ip": requester_ip},
             )
 
+            # Never pass the caller's raw, unverified credential to logging callbacks
+            if (
+                isinstance(api_key, str)
+                and api_key
+                and not HASHED_TOKEN_REGEX.fullmatch(api_key)
+                and UserAPIKeyAuth._safe_hash_litellm_api_key(api_key) == api_key
+            ):
+                api_key = hash_token(token=api_key)
             # Log this exception to OTEL, Datadog etc
             user_api_key_dict = UserAPIKeyAuth(
                 parent_otel_span=parent_otel_span,
