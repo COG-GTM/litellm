@@ -103,7 +103,7 @@ class UserAPIKeyAuthExceptionHandler:
                 and UserAPIKeyAuth._safe_hash_litellm_api_key(api_key) == api_key
             ):
                 if isinstance(master_key, str) and secrets.compare_digest(
-                    api_key, master_key
+                    api_key.encode(), master_key.encode()
                 ):
                     # keep spend logging's master key alias working
                     api_key = hash_token(token=api_key)

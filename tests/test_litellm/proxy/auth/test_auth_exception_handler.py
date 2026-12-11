@@ -266,3 +266,29 @@ async def test_non_sk_master_key_failure_keeps_master_key_alias():
 
     assert logged_key == hash_token(master_key)
     assert _is_master_key(api_key=logged_key, _master_key=master_key)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "api_key, master_key",
+    [("clé-non-ascii", "sk-master"), ("raw-key", "maître-clé")],
+)
+async def test_non_ascii_key_still_returns_auth_error(api_key, master_key):
+    handler = UserAPIKeyAuthExceptionHandler()
+    with patch("litellm.proxy.proxy_server.master_key", master_key), patch(
+        "litellm.proxy.proxy_server.proxy_logging_obj.post_call_failure_hook",
+        new_callable=AsyncMock,
+        return_value=None,
+    ) as mock_post_call_failure_hook:
+        with pytest.raises(ProxyException) as exc_info:
+            await handler._handle_authentication_error(
+                Exception("LiteLLM Virtual Key expected."),
+                MagicMock(),
+                {},
+                "/chat/completions",
+                None,
+                api_key,
+            )
+    assert exc_info.value.code == "401"
+    logged_key = mock_post_call_failure_hook.call_args[1]["user_api_key_dict"].api_key
+    assert logged_key == "hashed-unverified-" + hash_token(api_key)
