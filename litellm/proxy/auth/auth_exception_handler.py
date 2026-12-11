@@ -2,6 +2,7 @@
 Handles Authentication Errors
 """
 
+import secrets
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from fastapi import HTTPException, Request, status
@@ -56,6 +57,7 @@ class UserAPIKeyAuthExceptionHandler:
         from litellm.proxy.proxy_server import (
             general_settings,
             litellm_proxy_admin_name,
+            master_key,
             proxy_logging_obj,
         )
 
@@ -100,7 +102,13 @@ class UserAPIKeyAuthExceptionHandler:
                 and not HASHED_TOKEN_REGEX.fullmatch(api_key)
                 and UserAPIKeyAuth._safe_hash_litellm_api_key(api_key) == api_key
             ):
-                api_key = f"hashed-unverified-{hash_token(token=api_key)}"
+                if isinstance(master_key, str) and secrets.compare_digest(
+                    api_key, master_key
+                ):
+                    # keep spend logging's master key alias working
+                    api_key = hash_token(token=api_key)
+                else:
+                    api_key = f"hashed-unverified-{hash_token(token=api_key)}"
             # Log this exception to OTEL, Datadog etc
             user_api_key_dict = UserAPIKeyAuth(
                 parent_otel_span=parent_otel_span,

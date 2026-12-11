@@ -236,3 +236,33 @@ async def test_rejected_raw_key_is_not_looked_up_or_cached_by_failure_logging():
     assert raw_key not in logged_key
     mock_prisma_client.get_data.assert_not_called()
     mock_cache.async_set_cache.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_non_sk_master_key_failure_keeps_master_key_alias():
+    """
+    A rejected request carrying a non sk- master key (e.g. an end-user budget
+    rejection) must still be recognized as the master key by spend logging.
+    """
+    from litellm.proxy.spend_tracking.spend_tracking_utils import _is_master_key
+
+    master_key = "my-master-key-without-sk-prefix"
+    handler = UserAPIKeyAuthExceptionHandler()
+    with patch("litellm.proxy.proxy_server.master_key", master_key), patch(
+        "litellm.proxy.proxy_server.proxy_logging_obj.post_call_failure_hook",
+        new_callable=AsyncMock,
+        return_value=None,
+    ) as mock_post_call_failure_hook:
+        with pytest.raises(ProxyException):
+            await handler._handle_authentication_error(
+                Exception("Budget exceeded for end user"),
+                MagicMock(),
+                {},
+                "/chat/completions",
+                None,
+                master_key,
+            )
+    logged_key = mock_post_call_failure_hook.call_args[1]["user_api_key_dict"].api_key
+
+    assert logged_key == hash_token(master_key)
+    assert _is_master_key(api_key=logged_key, _master_key=master_key)
