@@ -5,6 +5,8 @@ Unit tests for auth_utils functions related to rate limiting and customer ID ext
 from typing import Optional
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from litellm.proxy._types import UserAPIKeyAuth
 from litellm.proxy.auth.auth_utils import (
     _get_customer_id_from_standard_headers,
@@ -245,6 +247,22 @@ def test_get_model_from_request_supports_google_model_names_with_slashes():
         )
         == "hosted_vllm/gpt-oss-20b"
     )
+
+
+@pytest.mark.parametrize(
+    "route,expected_model",
+    [
+        (
+            "/v1beta/models/bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0:generateContent",
+            "bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0",
+        ),
+        ("/v1beta/models/gemini-pro:1:streamGenerateContent", "gemini-pro:1"),
+        ("/models/my-model:v2:countTokens", "my-model:v2"),
+    ],
+)
+def test_get_model_from_request_google_model_name_with_colon(route, expected_model):
+    """Auth must check the same model id the Google endpoint handler uses, up to the last ':'"""
+    assert get_model_from_request(request_data={}, route=route) == expected_model
 
 
 def test_get_model_from_request_vertex_passthrough_still_works():

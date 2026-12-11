@@ -349,7 +349,9 @@ class RouteChecks:
             return True
 
         for _llm_passthrough_route in LiteLLMRoutes.mapped_pass_through_routes.value:
-            if _llm_passthrough_route in route:
+            if RouteChecks._route_matches_allowed_route(
+                route=route, allowed_route=_llm_passthrough_route
+            ):
                 return True
         return False
 
@@ -408,8 +410,8 @@ class RouteChecks:
         def _placeholder_to_regex(match: re.Match) -> str:
             placeholder = match.group(0).strip("{}")
             if placeholder.endswith(":path"):
-                # allow "/" in the placeholder value, but don't eat the route suffix after ":"
-                return r"[^:]+"
+                # allow "/" and ":" in the placeholder value, like Starlette's path converter
+                return r".+"
             return r"[^/]+"
 
         pattern = re.sub(r"\{[^}]+\}", _placeholder_to_regex, pattern)

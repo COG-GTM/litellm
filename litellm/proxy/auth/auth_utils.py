@@ -870,18 +870,19 @@ def get_model_from_request(
             model = match.group(1)
 
     # If still not found, extract model from Google generateContent-style routes.
-    # These routes put the model in the path and allow "/" inside the model id.
+    # These routes put the model in the path and allow "/" and ":" inside the model id;
+    # the method follows the last ":", matching the endpoint's {model_name:path}.
     # Examples:
     # - /v1beta/models/gemini-2.0-flash:generateContent
     # - /v1beta/models/bedrock/claude-sonnet-3.7:generateContent
     # - /models/custom/ns/model:streamGenerateContent
     if model is None and not route.lower().startswith("/vertex"):
-        google_match = re.search(r"/(?:v1beta|beta)/models/([^:]+):", route)
+        google_match = re.search(r"/(?:v1beta|beta)/models/(.+):", route)
         if google_match:
             model = google_match.group(1)
 
     if model is None and not route.lower().startswith("/vertex"):
-        google_match = re.search(r"^/models/([^:]+):", route)
+        google_match = re.search(r"^/models/(.+):", route)
         if google_match:
             model = google_match.group(1)
 
