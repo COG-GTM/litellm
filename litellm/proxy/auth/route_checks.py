@@ -410,8 +410,8 @@ class RouteChecks:
         def _placeholder_to_regex(match: re.Match) -> str:
             placeholder = match.group(0).strip("{}")
             if placeholder.endswith(":path"):
-                # allow "/" in the placeholder value, but don't eat the route suffix after ":"
-                return r"[^:]+"
+                # allow "/" and ":" in the placeholder value, like Starlette's path converter
+                return r".+"
             return r"[^/]+"
 
         pattern = re.sub(r"\{[^}]+\}", _placeholder_to_regex, pattern)

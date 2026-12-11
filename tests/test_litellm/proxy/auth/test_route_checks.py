@@ -1497,3 +1497,16 @@ def test_non_admin_rejected_on_management_route_containing_provider_name(route):
             request_data={},
         )
     assert f"Route={route}" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "/v1beta/models/gemini-1.5-pro:generateContent",
+        "/v1beta/models/bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0:generateContent",
+        "/models/bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0:streamGenerateContent",
+        "/v1beta/models/vertex_ai/gemini-1.5-pro:countTokens",
+    ],
+)
+def test_google_route_with_colon_in_model_name_is_llm_api_route(route):
+    assert RouteChecks.is_llm_api_route(route) is True
